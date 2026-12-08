@@ -6,6 +6,17 @@ import {quizzes} from '../public/data.js';
 const makeRoom=()=>new Room(quizzes[0],'192.168.1.25',4173);
 const anna='a'.repeat(48), lev='b'.repeat(48);
 
+test('Отметка 18+ видна до входа и сохраняется при переподключении',()=>{
+  assert.equal(makeRoom().state(anna).adultVoice,null);
+  for(const voice of ['kubik','denis-explicit']){
+    const room=new Room(quizzes[0],'192.168.1.25',4173,30,voice);
+    assert.equal(room.state(anna).adultVoice,voice);
+    room.join(anna,'Аня');room.act(room.host,'start',{});
+    assert.equal(room.state(anna).adultVoice,voice);
+    assert.equal(room.state(room.host).adultVoice,voice);
+  }
+});
+
 test('Общий срок ответа переживает переподключение, просроченный ответ не меняет счёт',t=>{
   let now=100000;
   t.mock.method(Date,'now',()=>now);

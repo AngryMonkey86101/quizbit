@@ -1,4 +1,7 @@
 // Sound is local to the device acting as host. Guests use the shared clock only.
+import {isAdultVoice} from './narration.js';
+
+export const adultMark='<span class="adult-mark">18+ · Озвучка с матом</span>';
 const prefs={voice:'off',music:false,seconds:30};
 try{
   const saved=JSON.parse(localStorage.getItem('quizbit:media')||'{}');
@@ -7,8 +10,10 @@ try{
   prefs.music=saved.music===true;
 }catch{}
 export const timeLimit=()=>prefs.seconds;
-function save(){try{localStorage.setItem('quizbit:media',JSON.stringify(prefs));}catch{}}
-let ctx,bedGain,bed,loop,voiceSource,speechRequest,currentKey,currentText,clock;
+export const adultVoice=()=>isAdultVoice(prefs.voice)?prefs.voice:null;
+export const roomVoice=adultVoiceId=>adultVoiceId || (isAdultVoice(prefs.voice)?'off':prefs.voice);
+function save(){try{localStorage.setItem('quizbit:media',JSON.stringify({...prefs,voice:adultVoice()?'off':prefs.voice}));}catch{}}
+let ctx,bedGain,bed,loop,voiceSource,speechRequest,currentKey,currentText,currentVoice,clock;
 function notice(text){const label=document.querySelector('[data-audio-notice]');if(label)label.textContent=text;}
 function duck(speaking){
   if(bedGain)bedGain.gain.setTargetAtTime(speaking ? .10 : .32,ctx.currentTime,.12);
@@ -53,16 +58,16 @@ function stopSpeech(){
   if(voiceSource){voiceSource.onended=null;voiceSource.stop();voiceSource.disconnect();voiceSource=null;}
   duck(false);
 }
-async function speak(text){
+async function speak(text,voice){
   stopSpeech();
-  if(prefs.voice==='off'||!text)return;
+  if(voice==='off'||!text)return;
   if(!ctx){notice('Нажмите «Озвучить», чтобы услышать вопрос.');return;}
   const controller=new AbortController();speechRequest=controller;
   try{
     if(ctx.state==='suspended')await ctx.resume();
     if(controller.signal.aborted)return;
     notice('Готовим озвучку…');
-    const r=await fetch('/api/speech',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({voice:prefs.voice,text}),signal:controller.signal});
+    const r=await fetch('/api/speech',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({voice,text}),signal:controller.signal});
     if(!r.ok)throw Error((await r.json()).error);
     const decoded=await ctx.decodeAudioData(await r.arrayBuffer());
     if(controller.signal.aborted)return;
@@ -74,9 +79,9 @@ async function speak(text){
 export function mediaSettings(){
   function option(value,label,selected){return '<option value="'+value+'" '+(value===selected?'selected':'')+'>'+label+'</option>';}
   return '<fieldset class="media-settings"><legend>Настройки раунда</legend><div class="media-fields"><label>Озвучка вопроса<select data-media-setting="voice">'+
-    [['off','Без озвучки'],['irina','Ирина · Piper'],['denis','Денис · Piper']].map(([v,n])=>option(v,n,prefs.voice)).join('')+
+    [['off','Без озвучки'],['irina','Ирина · Piper'],['denis','Денис · Piper'],['kubik','18+ · Кубик в Кубе · Fish Audio'],['denis-explicit','18+ · Денис без цензуры · Piper']].map(([v,n])=>option(v,n,prefs.voice)).join('')+
     '</select></label><label>Время на ответ<select data-media-setting="seconds">'+[0,15,30,60].map(s=>option(s,s?s+' сек.':'Без лимита',prefs.seconds)).join('')+
-    '</select></label></div><div class="media-preview"><button type="button" class="text-button" data-sound="preview" '+(prefs.voice==='off'?'hidden':'')+'>Послушать голос</button><small data-audio-notice role="status"></small></div><label class="music-choice"><input type="checkbox" data-media-setting="music" '+(prefs.music?'checked':'')+'> Фоновая музыка</label><small data-voice-help></small></fieldset>';
+    '</select></label></div><div data-adult-notice '+(adultVoice()?'':'hidden')+'>'+adultMark+'</div><div class="media-preview"><button type="button" class="text-button" data-sound="preview" '+(prefs.voice==='off'?'hidden':'')+'>Послушать голос</button><small data-audio-notice role="status"></small></div><label class="music-choice"><input type="checkbox" data-media-setting="music" '+(prefs.music?'checked':'')+'> Фоновая музыка</label><small data-voice-help></small></fieldset>';
 }
 export async function checkVoices(){
   const el=document.querySelector('[data-voice-help]');if(!el)return;
@@ -87,7 +92,11 @@ export async function checkVoices(){
     for(const option of select.options)option.disabled=option.value!=='off'&&!voices.includes(option.value);
     if(!voices.includes(prefs.voice)){select.value='off';prefs.voice='off';}
     el.closest('fieldset').querySelector('[data-sound="preview"]').hidden=prefs.voice==='off';
-    if(voices.length<2)el.textContent='Установить нейроголоса на ПК: npm run voices';
+    el.closest('fieldset').querySelector('[data-adult-notice]').hidden=!adultVoice();
+    const hints=[];
+    if(!voices.includes('irina')||!voices.includes('denis'))hints.push('Для локальных голосов выполните npm run voices.');
+    if(!voices.includes('kubik'))hints.push('Для «Кубик в Кубе» задайте FISH_API_KEY на ПК и перезапустите игру.');
+    el.textContent=hints.join(' ');
   }catch{el.textContent='Не удалось проверить установку нейроголосов.';}
 }
 document.addEventListener('change',e=>{
@@ -95,14 +104,15 @@ document.addEventListener('change',e=>{
   if(field==='seconds')prefs.seconds=Number(e.target.value);
   else if(field==='voice'){
     prefs.voice=e.target.value;stopSpeech();notice('');
+    e.target.closest('fieldset').querySelector('[data-adult-notice]').hidden=!adultVoice();
     e.target.closest('fieldset').querySelector('[data-sound="preview"]').hidden=prefs.voice==='off';
   }
   else if(field==='music')prefs.music=e.target.checked;
   else return;
   save();
 });
-export function mediaControls(){
-  return '<div class="round-sound">'+(prefs.voice==='off'?'':'<button type="button" class="secondary" data-sound="voice">Озвучить</button>')+
+export function mediaControls(voice=prefs.voice){
+  return '<div class="round-sound">'+(voice==='off'?'':'<button type="button" class="secondary" data-sound="voice">Озвучить</button>')+
     '<button type="button" class="secondary" data-sound="music" aria-pressed="'+prefs.music+'">Музыка: '+(prefs.music?'вкл.':'выкл.')+'</button><small data-audio-notice role="status"></small></div>';
 }
 document.addEventListener('click',async e=>{
@@ -113,15 +123,15 @@ document.addEventListener('click',async e=>{
     b.textContent='Музыка: '+(prefs.music?'вкл.':'выкл.');b.setAttribute('aria-pressed',String(prefs.music));
     if(prefs.music)startBed();else stopBed();
   }else if(b.dataset.sound==='preview'){
-    speak('Добро пожаловать в Квизбит. Готовы к первому вопросу?');
-  }else if(currentText){await ctx?.resume();speak(currentText);}
+    speak('Добро пожаловать в Квизбит. Готовы к первому вопросу?',prefs.voice);
+  }else if(currentText){await ctx?.resume();speak(currentText,currentVoice);}
 });
 document.addEventListener('close',e=>{if(e.target instanceof HTMLDialogElement && !currentText)stopSpeech();},true);
-export function roundSound(key,text){
+export function roundSound(key,text,voice=prefs.voice){
   startBed();
   if(key===currentKey)return;
-  currentKey=key;currentText=text;
-  if(text)speak(text);else stopSpeech();
+  currentKey=key;currentText=text;currentVoice=voice;
+  if(text)speak(text,voice);else stopSpeech();
 }
 export function stopSound(){stopBed();stopSpeech();currentKey=null;currentText=null;}
 export function stopClock(){clearInterval(clock);clock=null;}

@@ -1,6 +1,6 @@
 import {quizzes} from './data.js';
 import {icon,alien,wordmark} from './icons.js';
-import {mediaSettings,checkVoices,timeLimit,unlockSound,roundSound,stopSound,mediaControls,countdown,stopClock} from './round-media.js';
+import {mediaSettings,checkVoices,timeLimit,unlockSound,roundSound,stopSound,mediaControls,countdown,stopClock,adultMark,adultVoice} from './round-media.js';
 
 const $ = s=>document.querySelector(s);
 const main=$('#main'), dialog=$('#dialog'), modal=$('#modal');
@@ -117,7 +117,7 @@ async function createWifiRoom(form){
   if(button.disabled)return;
   button.disabled=true;
   try{
-    const r=await fetch('/api/rooms',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({address:form.querySelector('#lan-address').value,quiz:setupQuiz,seconds:timeLimit()})});
+    const r=await fetch('/api/rooms',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({address:form.querySelector('#lan-address').value,quiz:setupQuiz,seconds:timeLimit(),adultVoice:adultVoice()})});
     const room=await r.json();if(!r.ok)throw new Error(room.error);
     sessionStorage.setItem('quizbit:room:'+room.id,room.host);
     location.assign('/room.html?id='+room.id);
@@ -159,6 +159,7 @@ function renderGame(){
     content='<span class="answer-label">'+icon('check')+'Правильный ответ</span><h2>'+escape(q.options[q.correct])+'</h2>'+evidence+'<div class="round-scores">'+g.names.map((n,i)=>'<div>'+avatar()+'<span>'+escape(n)+'</span><b class="'+(g.answers[i]===q.correct?'good':'muted')+'">'+(g.answers[i]===q.correct?'+100':'+0')+'</b></div>').join('')+'</div>'+btn('next',(g.round+1===g.questions.length?'Результаты':'Следующий вопрос')+' '+icon('arrow',16),'primary');
   }
   main.innerHTML='<section class="game-page"><div class="game-top">'+btn('leave','← В лобби','text-button')+'<span>'+escape(g.quiz.title)+'</span></div><div class="game-progress"><i style="width:'+((g.round+1)/g.questions.length*100)+'%"></i></div><div class="question-index">ВОПРОС '+String(g.round+1).padStart(2,'0')+' / '+String(g.questions.length).padStart(2,'0')+'</div><div class="panel question">'+content+'</div></section>';
+  if(adultVoice())main.querySelector('.game-top').insertAdjacentHTML('beforeend',adultMark);
   stopClock();
   if(g.phase==='ask'){
     if(g.deadline)main.querySelector('.question-index').insertAdjacentHTML('beforeend','<span data-countdown role="timer"></span>');

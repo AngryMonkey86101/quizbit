@@ -1,5 +1,6 @@
 import {randomBytes, randomInt} from 'node:crypto';
 import {networkInterfaces} from 'node:os';
+import {isAdultVoice} from './public/narration.js';
 
 export class RoomError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -29,7 +30,9 @@ function shuffled(items) {
 const shortText = (value,max) => typeof value==='string' && value.trim().length>0 && value.length<=max;
 
 export class Room {
-  constructor(quiz,address,port,seconds=0) {
+  constructor(quiz,address,port,seconds=0,adultVoice=null) {
+    requireState(adultVoice===null || isAdultVoice(adultVoice),400,'Неизвестный режим озвучки.');
+    this.adultVoice=adultVoice;
     requireState([0,15,30,60].includes(seconds),400,'Выберите доступное время раунда.');
     this.seconds=seconds;
     this.deadline=null;
@@ -56,6 +59,7 @@ export class Room {
     this.checkTime();
     const host=token===this.host, me=this.players.get(token);
     const state={id:this.id,title:this.title,phase:this.phase,total:this.questions.length,round:this.round,host,me:me?.name??null};
+    state.adultVoice=this.adultVoice;
     if (!host && !me) return state;
     state.seconds=this.seconds;
     state.deadline=this.deadline;

@@ -1,6 +1,6 @@
 import {alien,wordmark,icon} from './icons.js';
 import qrcode from './vendor/qrcode.js';
-import {unlockSound,roundSound,stopSound,mediaControls,countdown,stopClock} from './round-media.js';
+import {unlockSound,roundSound,stopSound,mediaControls,countdown,stopClock,adultMark,roomVoice} from './round-media.js';
 
 const $=s=>document.querySelector(s);
 const esc=value=>String(value).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
@@ -76,7 +76,7 @@ function playing(s){
     html+=roster(s,true)+(s.host?button('next',s.round+1===s.total?'Показать итоги':'Следующий вопрос'):'<p class="muted">Ведущий переключает раунды.</p>');
   }
   else html+=(s.me&&s.answer!==null?'<p class="intro">Ваш ответ принят. Ждём других игроков.</p>':'')+roster(s)+(s.host?button('reveal','Завершить приём ответов','secondary'):'');
-  if(s.host&&!review)html+=mediaControls();
+  if(s.host&&!review)html+=mediaControls(roomVoice(s.adultVoice));
   return html+'</section>';
 }
 function saveResults(s){
@@ -97,10 +97,11 @@ function render(data){
   const input=$('#player-name'),draft=input?.value||'',focus=document.activeElement===input;
   root.innerHTML='<div class="room-title"><div><p class="question-index">'+(data.host?'ПАНЕЛЬ ВЕДУЩЕГО':'КОМНАТА ИГРОКОВ')+'</p><h1>'+esc(data.title)+'</h1></div>'+(data.host?button('close','Закрыть комнату','text-button'):'')+'</div>'+
     (data.phase==='lobby'?lobbyView(data):playing(data));
+  if(data.adultVoice)root.querySelector('.room-title h1').insertAdjacentHTML('afterend',adultMark);
   if($('#player-name')){$('#player-name').value=draft;if(focus)$('#player-name').focus();}
   stopClock();
   if(data.phase==='question' && data.question){
-    if(data.host)roundSound(id+':'+data.round,data.question.text);
+    if(data.host)roundSound(id+':'+data.round,data.question.text,roomVoice(data.adultVoice));
     countdown(data.deadline?data.deadline-serverOffset:null,()=>{
       root.querySelectorAll('[data-choice]').forEach(b=>b.disabled=true);
     });

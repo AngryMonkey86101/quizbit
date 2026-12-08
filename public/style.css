@@ -126,6 +126,8 @@ kbd{display:grid;place-items:center;min-width:25px;height:25px;border:1px solid 
 .media-settings .music-choice{display:flex;align-items:center;gap:8px;margin:7px 0 0}
 .music-choice input{width:16px;min-height:16px;height:16px;accent-color:var(--lime)}
 .media-settings small,.round-sound small{color:var(--muted)}
+.adult-mark{display:inline-block;padding:3px 8px;border:1px solid #e39777;border-radius:4px;color:#ffc1a8;font-size:12px;font-weight:650;line-height:1.4}
+[data-adult-notice]{margin-top:8px}
 .media-preview button[hidden]{display:none}.media-preview small{margin-left:8px}
 .round-sound{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:16px}
 .round-sound button{min-height:32px;padding:6px 12px;font-size:13px}
