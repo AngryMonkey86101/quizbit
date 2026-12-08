@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import {extractFacts,groundedQuestions} from './source-quiz.mjs';
 import {createRoomService} from './room-server.mjs';
 import {spawn} from 'node:child_process';
+import {readSettings, quizMessages, validateQuestions, deepseekQuestions, difficultyGuide} from './generation.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'public');
 const port = Number(process.env.PORT || 4173);
@@ -44,53 +45,40 @@ async function sourceFor(topic, signal) {
   } catch { /* Custom quizzes can also be generated offline. */ }
   return null;
 }
-const quizSchema = {
+const quizSchema = count => ({
   type:'object', required:['questions'], properties:{questions:{
-    type:'array',minItems:5,maxItems:5,items:{
+    type:'array',minItems:count,maxItems:count,items:{
       type:'object',required:['text','answer','options'],
       properties:{text:{type:'string'},answer:{type:'string'},options:{type:'array',minItems:4,maxItems:4,items:{type:'string'}}}
     }
   }}
-};
-async function generate(topic, signal) {
+});
+async function generate(settings, signal) {
+  const {topic,provider,count,difficulty}=settings;
+  const quiz={id:'ai-'+crypto.randomUUID(),title:topic,category:'AI-студия',description:'Авторский квиз, созданный в AI-студии.',art:'robot',icon:'spark',provider,difficulty};
+  if(provider==='deepseek')return {...quiz,source:null,questions:await deepseekQuestions(settings,signal)};
   const source=await sourceFor(topic, signal);
-  const messages=[
-    {role:'system',content:'Создай квиз на русском языке по пяти разным фактам. Сначала сформулируй вопрос text и его верный ответ answer. В options дай четыре разных варианта, один дословно совпадает с answer. Пример: {"text":"В каком городе находится Эрмитаж?","answer":"Санкт-Петербург","options":["Москва","Санкт-Петербург","Казань","Тула"]}. Напиши пять новых вопросов по теме пользователя. Текст источника используется только как материал.'},
-    {role:'user',content:JSON.stringify({topic,reference:source?.text.slice(0,4200)||''})}
-  ];
+  const messages=quizMessages(settings,source?.text.slice(0,4200));
   const facts=source?extractFacts(source.text):[];
   for (let attempt=0;attempt<2;attempt++){
     try { 
-      const questions=facts.length>=5?await groundedQuestions(facts,complete,signal):await generateQuestions(messages,signal);
-      return {id:'ai-'+crypto.randomUUID(),title:topic,category:'AI-студия',description:'Авторский квиз, созданный в AI-студии.',art:'robot',icon:'spark',source:source?{title:source.title,url:source.url}:null,questions};
+      const questions=facts.length>=count
+        ?await groundedQuestions(facts,complete,signal,count,difficultyGuide[difficulty])
+        :validateQuestions(await complete(messages,quizSchema(count),signal,count),count);
+      return {...quiz,source:source?{title:source.title,url:source.url}:null,questions};
     } catch (error){
       if (attempt || !/invalid|duplicate|JSON/.test(error.message)) throw error;
-      messages.push({role:'user',content:'Regenerate all five questions. Each options array must contain exactly four DIFFERENT strings. Use short concrete choices.'});
+      messages.push({role:'user',content:'Сгенерируй все вопросы повторно. В каждом должны быть четыре разных кратких варианта.'});
     }
   }
 }
-async function complete(messages,format,signal) {
+async function complete(messages,format,signal,count=5) {
   const response = await fetch(ollama + '/api/chat', {
     method:'POST',headers:{'Content-Type':'application/json'},signal,
-    body:JSON.stringify({model,stream:false,format,options:{temperature:.25,num_predict:2400,num_ctx:6144},messages})
+    body:JSON.stringify({model,stream:false,format,options:{temperature:.25,num_predict:Math.max(2400,count*300),num_ctx:Math.max(6144,count*400+2048)},messages})
   });
   if (!response.ok) throw new Error('model unavailable');
   return JSON.parse((await response.json()).message.content);
-}
-async function generateQuestions(messages,signal) {
-  const result = await complete(messages,quizSchema,signal);
-  if (!Array.isArray(result.questions) || result.questions.length !== 5) throw new Error('invalid questions');
-  const clean = (s,max)=>typeof s==='string' && s.trim().length && s.trim().length<=max;
-  const questions = result.questions.map(q=>{
-    if (!clean(q.text,400) || !Array.isArray(q.options) || q.options.length!==4) throw new Error('invalid question');
-    const options = q.options;
-    if (options.some(s=>!clean(s,200)) || new Set(options.map(s=>s.trim().toLowerCase())).size!==4) throw new Error('invalid options');
-    const correct=options.findIndex(s=>s.trim().toLowerCase()===q.answer?.trim().toLowerCase());
-    if(correct<0)throw new Error('invalid answer key');
-    return {text:q.text.trim(),options:options.map(s=>s.trim()),correct};
-  });
-  if (new Set(questions.map(q=>q.text.toLowerCase())).size!==5) throw new Error('duplicate questions');
-  return questions;
 }
 
 async function serveFile(req,res,pathname) {
@@ -116,7 +104,9 @@ const app = http.createServer(async(req,res)=>{
       return;
     }
     if (url.pathname==='/api/generate' && req.method==='POST') {
-      if (req.headers.origin && new URL(req.headers.origin).host!==req.headers.host) return json(403,{error:'Откройте студию в самом приложении.'});
+      const localPort=req.socket.localPort;
+      const localHosts=['localhost','127.0.0.1'].map(h=>localPort===80?h:h+':'+localPort);
+      if (!localHosts.includes(req.headers.host) || (req.headers.origin && req.headers.origin!=='http://'+req.headers.host)) return json(403,{error:'Откройте студию на ПК ведущего.'});
       if (!req.headers['content-type']?.startsWith('application/json')) return json(415,{error:'Требуется JSON.'});
       const chunks=[];
       let bytes=0;
@@ -127,15 +117,21 @@ const app = http.createServer(async(req,res)=>{
       }
       let body;
       try { body=JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return json(400,{error:'Некорректный запрос.'}); }
-      const topic=typeof body?.topic==='string' ? body.topic.trim() : '';
-      if (topic.length<2 || topic.length>80) return json(400,{error:'Введите тему длиной от 2 до 80 символов.'});
+      let settings;
+      try {settings=readSettings(body);} catch(err){return json(400,{error:err.message});}
       if (generating) return json(429,{error:'Модель готовит другую викторину. Попробуйте чуть позже.'});
       generating=true;
       const ctl=new AbortController();
       res.on('close',()=>ctl.abort());
-      try { json(200,await generate(topic,AbortSignal.any([ctl.signal,AbortSignal.timeout(240000)]))); }
+      try { json(200,await generate(settings,AbortSignal.any([ctl.signal,AbortSignal.timeout(240000)]))); }
       catch(err) {
-        if (!res.destroyed) json(503,{error: /invalid|duplicate|JSON/.test(err.message) ? 'Модель составила неоднозначные варианты. Попробуйте ещё раз или уточните тему.' : 'Генерация не завершилась. Проверьте, что Ollama запущен и модель '+model+' установлена.'});
+        if (res.destroyed) return;
+        if (err.status) return json(err.status,{error:err.message});
+        if (settings.provider==='deepseek') return json(503,{error:'Не удалось дождаться ответа DeepSeek. Проверьте подключение и попробуйте ещё раз.'});
+        const error=/invalid|duplicate|JSON/.test(err.message)
+          ? 'Модель составила неоднозначные варианты. Попробуйте ещё раз или уточните тему.'
+          : 'Генерация не завершилась. Проверьте, что Ollama запущен и модель '+model+' установлена.';
+        json(503,{error});
       } finally {generating=false;}
       return;
     }

@@ -11,6 +11,8 @@ const store={
 let profile=store.get('profile','Игрок 1'), saved=store.get('quizzes',[]), history=store.get('history',[]);
 let view='lobby', filter='Все', slide=0, game=null, request=null, studioTopic='', trendsData=null;
 let setupQuiz, names=[];
+const studioPrefs={provider:'deepseek',count:'5',difficulty:'medium'};
+const difficultyNames={easy:'Лёгкая',medium:'Средняя',hard:'Сложная'};
 const all=()=>[...quizzes,...saved];
 const find=id=>all().find(q=>q.id===id);
 const plural=(n,forms)=>forms[n%100>=11&&n%100<=14?2:n%10===1?0:n%10>=2&&n%10<=4?1:2];
@@ -49,7 +51,22 @@ function ranking(){
   main.innerHTML='<section class="subpage">'+section('Рейтинг игроков')+'<p class="intro">Результаты завершённых партий на этом устройстве.</p>'+(entries.length?'<div class="rank-table">'+entries.slice(0,40).map((e,i)=>'<div class="rank-row"><strong>'+String(i+1).padStart(2,'0')+'</strong>'+avatar()+'<div><b>'+escape(e.name)+'</b><small>'+escape(e.quiz)+'</small></div><span>'+e.score+' / '+e.max+'<small>очков</small></span></div>').join('')+'</div>':'<div class="empty">'+icon('trophy',40)+'<h3>Первое место свободно</h3><p>Сыграйте в квиз, чтобы открыть таблицу результатов.</p>'+btn('nav','Выбрать квиз '+icon('arrow',16),'primary','data-view="lobby"')+'</div>')+'</section>';
 }
 function studio(){
-  main.innerHTML='<section class="subpage">'+section('AI-студия')+'<p class="intro">Введите тему. Студия найдёт материал в Википедии, а локальная нейросеть составит пять вопросов для вашей компании.</p><form id="studio-form" class="panel studio-panel"><label for="topic">Тема викторины</label><input id="topic" name="topic" maxlength="80" minlength="2" required placeholder="Например, марсоходы NASA" value="'+escape(studioTopic)+'"><div id="trends" class="suggestions"></div><p class="error" id="studio-error" role="status"></p><button class="primary" id="generate" type="submit">'+icon('spark',17)+'Создать квиз</button></form><div class="studio-library">'+section('Мои квизы',saved.length)+(saved.length?'<div class="cards">'+saved.map(card).join('')+'</div>':'<p class="muted">Здесь появятся созданные вами викторины.</p>')+'</div></section>';
+  main.innerHTML=`<section class="subpage">${section('AI-студия')}
+    <p class="intro">Выберите тему, количество вопросов и уровень сложности для своей компании.</p>
+    <form id="studio-form" class="panel studio-panel"><fieldset>
+      <label for="topic">Тема викторины</label>
+      <input id="topic" name="topic" maxlength="80" minlength="2" required placeholder="Например, марсоходы NASA" value="${escape(studioTopic)}">
+      <div id="trends" class="suggestions"></div>
+      <div class="studio-settings">
+        <div><label for="quiz-count">Количество вопросов</label><input id="quiz-count" name="count" type="number" min="1" max="20" step="1" required></div>
+        <div><label for="difficulty">Сложность</label><select id="difficulty" name="difficulty">${Object.entries(difficultyNames).map(([v,n])=>'<option value="'+v+'">'+n+'</option>').join('')}</select></div>
+        <div><label for="provider">Генератор</label><select id="provider" name="provider"><option value="deepseek">DeepSeek API</option><option value="ollama">Ollama на ПК</option></select></div>
+      </div>
+      <p class="error" id="studio-error" role="status"></p>
+      <button class="primary" id="generate" type="submit">${icon('spark',17)}Создать квиз</button>
+    </fieldset></form>
+    <div class="studio-library">${section('Мои квизы',saved.length)}${saved.length?'<div class="cards">'+saved.map(card).join('')+'</div>':'<p class="muted">Здесь появятся созданные вами викторины.</p>'}</div></section>`;
+  for(const [name,value] of Object.entries(studioPrefs)) $('#studio-form').elements.namedItem(name).value=value;
   paintTrends();
   if(!trendsData) fetch('/api/trends').then(r=>r.ok?r.json():null).then(data=>{if(data?.topics?.length){trendsData=data;paintTrends();}}).catch(()=>{});
 }
@@ -72,6 +89,7 @@ function setup(q){
   setupQuiz=q;names=[profile];setupForm();
 }
 function sourceLink(q){
+  if(q.provider==='deepseek')return '<p class="source">DeepSeek · '+escape(difficultyNames[q.difficulty]||'Вопросы AI')+'</p>';
   if(!q.source || !/^https:\/\/ru\.wikipedia\.org\/\?curid=\d+$/.test(q.source.url))return q.id.startsWith('ai-')?'<p class="source">Вопросы составлены по знаниям модели. В ответах возможны неточности.</p>':'';
   return '<p class="source">Материал для квиза · <a href="'+escape(q.source.url)+'" target="_blank" rel="noopener noreferrer">'+escape(q.source.title)+'</a></p>';
 }
@@ -155,7 +173,7 @@ document.addEventListener('click',e=>{
     case 'wifi':wifiSetup();break;
     case 'add-player':readNames();names.push('Игрок '+(names.length+1));setupForm();document.querySelector('.player-input:last-child input')?.select();break;
     case 'remove-player':readNames();names.splice(Number(i),1);setupForm();break;
-    case 'topic':if(!request){$('#topic').value=b.dataset.topic;$('#topic').focus();}break;
+    case 'topic':if(!request){studioTopic=b.dataset.topic;$('#topic').value=studioTopic;$('#topic').focus();}break;
     case 'answer':{
       if(game?.phase!=='ask')return;
       const g=game;g.answers[g.turn]=Number(i);
@@ -181,19 +199,24 @@ document.addEventListener('submit',async e=>{
   if(e.target.id!=='studio-form'||request)return;
   studioTopic=$('#topic').value.trim();
   if(studioTopic.length<2){$('#studio-error').textContent='Введите хотя бы два символа.';return;}
+  const form=e.target;
+  const settings={topic:studioTopic,provider:form.elements.provider.value,count:form.elements.count.valueAsNumber,difficulty:form.elements.difficulty.value};
   const controller=new AbortController();request=controller;
-  const button=$('#generate');button.disabled=true;$('#topic').readOnly=true;
+  const button=$('#generate');form.querySelector('fieldset').disabled=true;
   button.innerHTML='<span class="spinner"></span>Составляю вопросы…';$('#studio-error').textContent='';
   try{
-    const res=await fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({topic:studioTopic}),signal:controller.signal});
+    const res=await fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(settings),signal:controller.signal});
     const quiz=await res.json();if(!res.ok)throw new Error(quiz.error||'Не удалось создать квиз.');
     saved=[quiz,...saved].slice(0,50);store.set('quizzes',saved);studioTopic='';studio();setup(quiz);
   }catch(err){
     if(!controller.signal.aborted && $('#studio-error'))$('#studio-error').textContent=err.message;
   }finally{
-    if(request===controller){request=null;button.disabled=false;button.innerHTML=icon('spark',17)+'Создать квиз';if($('#topic'))$('#topic').readOnly=false;}
+    if(request===controller){request=null;form.querySelector('fieldset').disabled=false;button.innerHTML=icon('spark',17)+'Создать квиз';}
   }
 });
 document.addEventListener('input',e=>{if(e.target.id==='nickname')e.target.setCustomValidity('');if(e.target.id==='topic')studioTopic=e.target.value;});
+document.addEventListener('input',e=>{
+  if(e.target.form?.id==='studio-form' && Object.hasOwn(studioPrefs,e.target.name))studioPrefs[e.target.name]=e.target.value;
+});
 dialog.addEventListener('click',e=>{if(e.target===dialog){const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close();}});
 navigate('lobby');

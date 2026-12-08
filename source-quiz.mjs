@@ -47,14 +47,14 @@ export function extractFacts(source) {
   return facts;
 }
 
-export async function groundedQuestions(facts, complete, signal){
-  const format={type:'object',required:['rows'],properties:{rows:{type:'array',minItems:5,maxItems:5,items:{type:'object',required:['id','alternatives'],properties:{id:{type:'integer'},alternatives:{type:'array',minItems:3,maxItems:3,items:{type:'string'}}}}}}};
+export async function groundedQuestions(facts, complete, signal,count=5,difficulty='Средняя'){
+  const format={type:'object',required:['rows'],properties:{rows:{type:'array',minItems:count,maxItems:count,items:{type:'object',required:['id','alternatives'],properties:{id:{type:'integer'},alternatives:{type:'array',minItems:3,maxItems:3,items:{type:'string'}}}}}}};
   const result=await complete([
-    {role:'system',content:'Выбери пять разных самых интересных и понятных вопросов из списка. Верни id каждого выбранного задания. Для него запиши три альтернативы из его списка candidates, близкие по смыслу и грамматической форме к ответу. Для чисел предложи другие числа. Формат JSON.'},
+    {role:'system',content:`Выбери ровно ${count} разных заданий. Сложность: ${difficulty} Верни id каждого выбранного задания. Для него запиши три альтернативы из его списка candidates, близкие по смыслу и грамматической форме к ответу. Для чисел предложи другие числа. Формат JSON.`},
     {role:'user',content:JSON.stringify(facts.map((f,id)=>({id,...f})))}
-  ],format,signal);
+  ],format,signal,count);
   const rows=Array.isArray(result.rows)?result.rows:[];
-  const ids=[...new Set([...rows.map(r=>r.id).filter(id=>Number.isInteger(id)&&id>=0&&id<facts.length),...facts.keys()])].slice(0,5);
+  const ids=[...new Set([...rows.map(r=>r.id).filter(id=>Number.isInteger(id)&&id>=0&&id<facts.length),...facts.keys()])].slice(0,count);
   return ids.map(id=>{
     const fact=facts[id];
     const options=[fact.answer],seen=new Set([fact.answer.toLowerCase()]);
