@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {extractFacts,groundedQuestions} from './source-quiz.mjs';
+import {createRoomService} from './room-server.mjs';
+import {spawn} from 'node:child_process';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'public');
 const port = Number(process.env.PORT || 4173);
@@ -91,10 +93,24 @@ async function generateQuestions(messages,signal) {
   return questions;
 }
 
+async function serveFile(req,res,pathname) {
+  const path=resolve(root,'.'+decodeURIComponent(pathname==='/'?'/index.html':pathname));
+  if (path.startsWith(root+sep) && mime[extname(path)]) {
+    try {
+      const data=await readFile(path);
+      res.writeHead(200,{'Content-Type':mime[extname(path)],'X-Content-Type-Options':'nosniff'});
+      res.end(req.method==='HEAD'?undefined:data);
+      return;
+    } catch { /* Missing static file. */ }
+  }
+  res.writeHead(404);res.end('Файл не найден.');
+}
+const roomService=createRoomService(serveFile);
 const app = http.createServer(async(req,res)=>{
   const json = (code,value)=>{res.writeHead(code,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(value));};
   try {
     const url = new URL(req.url,'http://localhost');
+    if(await roomService(req,res)) return;
     if (url.pathname==='/api/trends' && req.method==='GET') {
       try { json(200,await trends()); } catch { json(503,{error:'Сейчас подборка Википедии недоступна.'}); }
       return;
@@ -124,12 +140,22 @@ const app = http.createServer(async(req,res)=>{
       return;
     }
     if (req.method!=='GET' && req.method!=='HEAD') return json(405,{error:'Метод недоступен.'});
-    const path=resolve(root,'.'+decodeURIComponent(url.pathname==='/'?'/index.html':url.pathname));
-    if (!path.startsWith(root+sep) || !mime[extname(path)]) return json(404,{error:'Страница не найдена.'});
-    let data;
-    try { data=await readFile(path); } catch {return json(404,{error:'Файл не найден.'});}
-    res.writeHead(200,{'Content-Type':mime[extname(path)],'X-Content-Type-Options':'nosniff'});
-    res.end(req.method==='HEAD'?undefined:data);
+    await serveFile(req,res,url.pathname);
   } catch { if (!res.headersSent) json(400,{error:'Не удалось обработать запрос.'}); }
 });
-app.listen(port,'127.0.0.1',()=>console.log('Квизбит запущен: http://127.0.0.1:'+port));
+const home='http://127.0.0.1:'+port;
+function openLobby() {
+  if (process.platform==='win32' && process.argv.includes('--open')) {
+    spawn('rundll32.exe',['url.dll,FileProtocolHandler',home],{windowsHide:true,stdio:'ignore'}).unref();
+  }
+}
+app.on('error',async error=>{
+  if(error.code==='EADDRINUSE' && process.argv.includes('--open')) {
+    try {
+      const info=await fetch(home+'/api/lan',{signal:AbortSignal.timeout(1500)}).then(r=>r.json());
+      if(info.app==='quizbit'){openLobby();return;}
+    } catch { /* A different app owns the port. */ }
+  }
+  console.error('Ошибка запуска Quizbit:',error.message);process.exitCode=1;
+});
+app.listen(port,'127.0.0.1',()=>{console.log('Квизбит запущен: '+home);openLobby();});

@@ -77,6 +77,29 @@ function sourceLink(q){
 }
 function setupForm(){
   openModal(setupQuiz.title,'<div class="setup-meta">'+icon('layers',16)+countQ(setupQuiz.questions.length)+'<span>·</span>'+icon('users',17)+'1–4 игрока</div>'+sourceLink(setupQuiz)+'<form id="setup-form"><label>Игроки</label><p class="helper">Играйте по очереди на одном устройстве.</p><div class="player-list">'+names.map((n,i)=>'<div class="player-input">'+avatar()+'<input aria-label="Имя игрока '+(i+1)+'" required maxlength="20" value="'+escape(n)+'">'+(i?btn('remove-player',icon('close',16),'icon-button','data-i="'+i+'" aria-label="Убрать игрока '+(i+1)+'"'):'')+'</div>').join('')+'</div>'+(names.length<4?btn('add-player',icon('plus',15)+'Добавить игрока','add-player'):'')+'<p class="error" id="setup-error" role="status"></p><button type="submit" class="primary wide">'+icon('play',15)+'Начать игру</button></form>');
+  modal.insertAdjacentHTML('beforeend',btn('wifi',icon('users',17)+'Играть по Wi-Fi','secondary wide'));
+}
+async function wifiSetup(){
+  openModal('Комната по Wi-Fi','<p>Подключите телефоны и ПК к одной сети. Игроки войдут в комнату по QR-коду.</p><form id="wifi-form"><label for="lan-address">Сеть компьютера</label><select id="lan-address" required></select><p class="error" role="status"></p><button class="primary wide" disabled>Создать комнату</button></form>');
+  const form=$('#wifi-form');
+  try{
+    const response=await fetch('/api/lan');
+    const {addresses}=await response.json();
+    if(!addresses?.length) throw new Error('Подключите ПК к Wi-Fi или Ethernet и откройте выбор сети ещё раз.');
+    for (const {name,address} of addresses) form.querySelector('select').add(new Option(name+' · '+address,address));
+    form.querySelector('button').disabled=false;
+  }catch(err){form.querySelector('.error').textContent=err.message;}
+}
+async function createWifiRoom(form){
+  const button=form.querySelector('button');
+  if(button.disabled)return;
+  button.disabled=true;
+  try{
+    const r=await fetch('/api/rooms',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({address:form.querySelector('select').value,quiz:setupQuiz})});
+    const room=await r.json();if(!r.ok)throw new Error(room.error);
+    sessionStorage.setItem('quizbit:room:'+room.id,room.host);
+    location.assign('/room.html?id='+room.id);
+  }catch(err){form.querySelector('.error').textContent=err.message;button.disabled=false;}
 }
 function readNames(){names=[...document.querySelectorAll('.player-input input')].map(e=>e.value.trim());}
 function start(){
@@ -129,6 +152,7 @@ document.addEventListener('click',e=>{
     case 'slide':slide=Number(b.dataset.slide);lobby();break;
     case 'filter':filter=b.dataset.filter;lobby();break;
     case 'setup':setup(find(id));break;
+    case 'wifi':wifiSetup();break;
     case 'add-player':readNames();names.push('Игрок '+(names.length+1));setupForm();document.querySelector('.player-input:last-child input')?.select();break;
     case 'remove-player':readNames();names.splice(Number(i),1);setupForm();break;
     case 'topic':if(!request){$('#topic').value=b.dataset.topic;$('#topic').focus();}break;
@@ -148,6 +172,7 @@ document.addEventListener('click',e=>{
 });
 document.addEventListener('submit',async e=>{
   e.preventDefault();
+  if(e.target.id==='wifi-form'){await createWifiRoom(e.target);return;}
   if(e.target.id==='profile-form'){
     const input=$('#nickname');if(!input.value.trim()){input.setCustomValidity('Введите имя');input.reportValidity();return;}
     profile=input.value.trim();store.set('profile',profile);header();dialog.close();return;
