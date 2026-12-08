@@ -1,16 +1,19 @@
 import {alien,wordmark,icon} from './icons.js';
 import qrcode from './vendor/qrcode.js';
+import {unlockSound,roundSound,stopSound,mediaControls,countdown,stopClock} from './round-media.js';
 
 const $=s=>document.querySelector(s);
 const esc=value=>String(value).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const id=new URLSearchParams(location.search).get('id');
 const storageKey='quizbit:room:'+id;
 let token='', state=null, stopped=false, busy=false, revision=0, rendered='', qrMarkup='';
+let serverOffset=0;
 const root=$('#room'), error=$('#room-error'), connection=$('#connection');
 $('#room-brand').innerHTML='<span class="brand-icon">'+alien+'</span>'+wordmark;
 const button=(action,label,cls='primary')=>'<button type="button" class="'+cls+'" data-act="'+action+'">'+label+'</button>';
 const local=['localhost','127.0.0.1'].includes(location.hostname);
 function endView(message){
+  stopClock();stopSound();
   stopped=true;
   connection.textContent='';
   root.innerHTML='<section class="panel"><h2>'+esc(message)+'</h2>'+(local?'<p><a class="text-button" href="/">Вернуться в лобби</a></p>':'<p class="intro">Для новой игры отсканируйте приглашение ведущего.</p>')+'</section>';
@@ -19,7 +22,10 @@ async function api(action,body){
   const headers={Authorization:'Bearer '+token};
   const options={headers,signal:AbortSignal.timeout(6000)};
   if(action){options.method='POST';headers['Content-Type']='application/json';options.body=JSON.stringify(body);}
+  const sent=Date.now();
   const response=await fetch('/api/rooms/'+id+(action?'/'+action:''),options);
+  const serverTime=Number(response.headers.get('X-Quizbit-Time'));
+  if(serverTime)serverOffset=serverTime-(sent+Date.now())/2;
   const result=await response.json();
   if(!response.ok){
     if(response.status===404)endView('Комната закрыта');
@@ -57,7 +63,7 @@ function playing(s){
     return '<div class="panel results">'+icon('trophy',40)+'<h2>'+(winners.length>1?'Ничья!':'Победитель — '+esc(winners[0].name))+'</h2>'+roster(s,true)+'</div>';
   }
   const review=s.phase==='review',canAnswer=s.me && s.answer===null && !review;
-  let html='<div class="question-index">ВОПРОС '+(s.round+1)+' / '+s.total+'</div><section class="panel question"><h2>'+esc(s.question.text)+'</h2><div class="options">';
+  let html='<div class="question-index">ВОПРОС '+(s.round+1)+' / '+s.total+(s.deadline?'<span data-countdown role="timer"></span>':'')+'</div><section class="panel question"><h2>'+esc(s.question.text)+'</h2><div class="options">';
   s.question.options.forEach((value,i)=>{
     const marked=review && s.question.correct===i;
     html+='<button type="button" class="answer'+(marked?' correct':'')+(s.answer===i?' chosen':'')+'" data-choice="'+i+'" '+(canAnswer?'':'disabled')+'><kbd>'+String.fromCharCode(65+i)+'</kbd>'+esc(value)+(marked?' ✓':'')+'</button>';
@@ -70,6 +76,7 @@ function playing(s){
     html+=roster(s,true)+(s.host?button('next',s.round+1===s.total?'Показать итоги':'Следующий вопрос'):'<p class="muted">Ведущий переключает раунды.</p>');
   }
   else html+=(s.me&&s.answer!==null?'<p class="intro">Ваш ответ принят. Ждём других игроков.</p>':'')+roster(s)+(s.host?button('reveal','Завершить приём ответов','secondary'):'');
+  if(s.host&&!review)html+=mediaControls();
   return html+'</section>';
 }
 function saveResults(s){
@@ -91,6 +98,15 @@ function render(data){
   root.innerHTML='<div class="room-title"><div><p class="question-index">'+(data.host?'ПАНЕЛЬ ВЕДУЩЕГО':'КОМНАТА ИГРОКОВ')+'</p><h1>'+esc(data.title)+'</h1></div>'+(data.host?button('close','Закрыть комнату','text-button'):'')+'</div>'+
     (data.phase==='lobby'?lobbyView(data):playing(data));
   if($('#player-name')){$('#player-name').value=draft;if(focus)$('#player-name').focus();}
+  stopClock();
+  if(data.phase==='question' && data.question){
+    if(data.host)roundSound(id+':'+data.round,data.question.text);
+    countdown(data.deadline?data.deadline-serverOffset:null,()=>{
+      root.querySelectorAll('[data-choice]').forEach(b=>b.disabled=true);
+    });
+  }else if(data.host){
+    if(data.phase==='review')roundSound(null,null);else stopSound();
+  }
 }
 async function poll(){
   if(stopped)return;
@@ -121,6 +137,7 @@ root.addEventListener('click',e=>{
   if(b.hasAttribute('data-choice')){act('answer',{choice:Number(b.dataset.choice),round:state.round});return;}
   const action=b.dataset.act;
   if(!action)return;
+  if(action==='start'||action==='next')unlockSound();
   if(action==='close' && state.phase!=='finished' && !confirm('Закрыть комнату для всех игроков?'))return;
   if(action==='reveal' && !confirm('Завершить раунд? Игроки без ответа получат 0 очков.'))return;
   act(action,{round:state.round});

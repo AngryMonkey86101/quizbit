@@ -1,5 +1,6 @@
 import {quizzes} from './data.js';
 import {icon,alien,wordmark} from './icons.js';
+import {mediaSettings,checkVoices,timeLimit,unlockSound,roundSound,stopSound,mediaControls,countdown,stopClock} from './round-media.js';
 
 const $ = s=>document.querySelector(s);
 const main=$('#main'), dialog=$('#dialog'), modal=$('#modal');
@@ -76,6 +77,7 @@ function paintTrends(){
   el.innerHTML='<small>'+(trendsData?'Популярно в русской Википедии · '+new Date(trendsData.date+'T12:00:00').toLocaleDateString('ru-RU'):'Идеи для квиза')+'</small><div class="filters">'+topics.map(t=>btn('topic',escape(t),'chip','data-topic="'+escape(t)+'"')).join('')+'</div>';
 }
 function navigate(next){
+  stopClock();stopSound();
   request?.abort();request=null;
   game=null;view=next;header();
   if(next==='studio')studio();else if(next==='ranking')ranking();else lobby();
@@ -96,24 +98,26 @@ function sourceLink(q){
 function setupForm(){
   openModal(setupQuiz.title,'<div class="setup-meta">'+icon('layers',16)+countQ(setupQuiz.questions.length)+'<span>·</span>'+icon('users',17)+'1–4 игрока</div>'+sourceLink(setupQuiz)+'<form id="setup-form"><label>Игроки</label><p class="helper">Играйте по очереди на одном устройстве.</p><div class="player-list">'+names.map((n,i)=>'<div class="player-input">'+avatar()+'<input aria-label="Имя игрока '+(i+1)+'" required maxlength="20" value="'+escape(n)+'">'+(i?btn('remove-player',icon('close',16),'icon-button','data-i="'+i+'" aria-label="Убрать игрока '+(i+1)+'"'):'')+'</div>').join('')+'</div>'+(names.length<4?btn('add-player',icon('plus',15)+'Добавить игрока','add-player'):'')+'<p class="error" id="setup-error" role="status"></p><button type="submit" class="primary wide">'+icon('play',15)+'Начать игру</button></form>');
   modal.insertAdjacentHTML('beforeend',btn('wifi',icon('users',17)+'Играть по Wi-Fi','secondary wide'));
+  $('#setup-error').insertAdjacentHTML('beforebegin',mediaSettings());checkVoices();
 }
 async function wifiSetup(){
-  openModal('Комната по Wi-Fi','<p>Подключите телефоны и ПК к одной сети. Игроки войдут в комнату по QR-коду.</p><form id="wifi-form"><label for="lan-address">Сеть компьютера</label><select id="lan-address" required></select><p class="error" role="status"></p><button class="primary wide" disabled>Создать комнату</button></form>');
+  openModal('Комната по Wi-Fi','<p>Подключите телефоны и ПК к одной сети. Игроки войдут в комнату по QR-коду.</p><form id="wifi-form"><label for="lan-address">Сеть компьютера</label><select id="lan-address" required></select><p class="error" role="status"></p><button type="submit" class="primary wide" disabled>Создать комнату</button></form>');
   const form=$('#wifi-form');
+  form.querySelector('.error').insertAdjacentHTML('beforebegin',mediaSettings());checkVoices();
   try{
     const response=await fetch('/api/lan');
     const {addresses}=await response.json();
     if(!addresses?.length) throw new Error('Подключите ПК к Wi-Fi или Ethernet и откройте выбор сети ещё раз.');
-    for (const {name,address} of addresses) form.querySelector('select').add(new Option(name+' · '+address,address));
-    form.querySelector('button').disabled=false;
+    for (const {name,address} of addresses) form.querySelector('#lan-address').add(new Option(name+' · '+address,address));
+    form.querySelector('button[type="submit"]').disabled=false;
   }catch(err){form.querySelector('.error').textContent=err.message;}
 }
 async function createWifiRoom(form){
-  const button=form.querySelector('button');
+  const button=form.querySelector('button[type="submit"]');
   if(button.disabled)return;
   button.disabled=true;
   try{
-    const r=await fetch('/api/rooms',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({address:form.querySelector('select').value,quiz:setupQuiz})});
+    const r=await fetch('/api/rooms',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({address:form.querySelector('#lan-address').value,quiz:setupQuiz,seconds:timeLimit()})});
     const room=await r.json();if(!r.ok)throw new Error(room.error);
     sessionStorage.setItem('quizbit:room:'+room.id,room.host);
     location.assign('/room.html?id='+room.id);
@@ -129,7 +133,19 @@ function start(){
     return {...q,options:order.map(i=>q.options[i]),correct:order.indexOf(q.correct)};
   });
   game={quiz:setupQuiz,questions,names:[...names],scores:names.map(()=>0),round:0,turn:0,answers:[],phase:'ask'};
-  view='game';header();renderGame();window.scrollTo({top:0});
+  game.seconds=timeLimit();
+  unlockSound();view='game';header();beginTurn();window.scrollTo({top:0});
+}
+function beginTurn(){
+  game.phase='ask';game.deadline=game.seconds?Date.now()+game.seconds*1000:null;renderGame();
+}
+function answerTurn(choice){
+  const g=game;if(g?.phase!=='ask')return;
+  if(g.deadline!==null && Date.now()>=g.deadline)choice=null;
+  g.answers[g.turn]=choice;
+  if(choice===g.questions[g.round].correct)g.scores[g.turn]+=100;
+  if(g.turn<g.names.length-1){g.turn++;g.phase='pass';}else g.phase='feedback';
+  renderGame();
 }
 function renderGame(){
   const g=game,q=g.questions[g.round],name=g.names[g.turn];
@@ -137,14 +153,25 @@ function renderGame(){
   if(g.phase==='ask'){
     content='<div class="player-turn">'+avatar()+'Ход игрока <strong>'+escape(name)+'</strong></div><h2>'+escape(q.text)+'</h2><div class="options">'+q.options.map((s,i)=>btn('answer','<kbd>'+String.fromCharCode(65+i)+'</kbd>'+escape(s),'answer','data-i="'+i+'"')).join('')+'</div>';
   }else if(g.phase==='pass'){
-    content='<div class="handoff">'+icon('users',36)+'<h2>Передайте ход игроку '+escape(name)+'</h2><p>Ваш ответ сохранён. Теперь отвечает следующий игрок.</p>'+btn('ready','Я готов '+icon('arrow',16),'primary')+'</div>';
+    content='<div class="handoff">'+icon('users',36)+'<h2>Передайте ход игроку '+escape(name)+'</h2><p>'+(g.answers[g.turn-1]===null?'Время вышло.':'Ваш ответ сохранён.')+' Теперь отвечает следующий игрок.</p>'+btn('ready','Я готов '+icon('arrow',16),'primary')+'</div>';
   }else{
     const evidence=q.evidence?'<blockquote>'+escape(q.evidence)+'</blockquote>'+sourceLink(g.quiz):'';
     content='<span class="answer-label">'+icon('check')+'Правильный ответ</span><h2>'+escape(q.options[q.correct])+'</h2>'+evidence+'<div class="round-scores">'+g.names.map((n,i)=>'<div>'+avatar()+'<span>'+escape(n)+'</span><b class="'+(g.answers[i]===q.correct?'good':'muted')+'">'+(g.answers[i]===q.correct?'+100':'+0')+'</b></div>').join('')+'</div>'+btn('next',(g.round+1===g.questions.length?'Результаты':'Следующий вопрос')+' '+icon('arrow',16),'primary');
   }
   main.innerHTML='<section class="game-page"><div class="game-top">'+btn('leave','← В лобби','text-button')+'<span>'+escape(g.quiz.title)+'</span></div><div class="game-progress"><i style="width:'+((g.round+1)/g.questions.length*100)+'%"></i></div><div class="question-index">ВОПРОС '+String(g.round+1).padStart(2,'0')+' / '+String(g.questions.length).padStart(2,'0')+'</div><div class="panel question">'+content+'</div></section>';
+  stopClock();
+  if(g.phase==='ask'){
+    if(g.deadline)main.querySelector('.question-index').insertAdjacentHTML('beforeend','<span data-countdown role="timer"></span>');
+    main.querySelector('.question').insertAdjacentHTML('beforeend',mediaControls());
+    roundSound(g.round+'-'+g.turn,q.text);
+    countdown(g.deadline,()=>answerTurn(null));
+  }else{
+    roundSound(null,null);
+    if(g.phase==='feedback'&&g.answers.some(a=>a===null))main.querySelector('.round-scores').insertAdjacentHTML('beforebegin','<p class="muted">Время вышло: '+g.names.filter((_,i)=>g.answers[i]===null).map(escape).join(', ')+'</p>');
+  }
 }
 function finish(){
+  stopSound();stopClock();
   const g=game;
   const results=g.names.map((name,i)=>({name,score:g.scores[i],max:g.questions.length*100,quiz:g.quiz.title,date:Date.now()})).sort((a,b)=>b.score-a.score);
   history=[...results,...history].slice(0,500);store.set('history',history);
@@ -174,18 +201,12 @@ document.addEventListener('click',e=>{
     case 'add-player':readNames();names.push('Игрок '+(names.length+1));setupForm();document.querySelector('.player-input:last-child input')?.select();break;
     case 'remove-player':readNames();names.splice(Number(i),1);setupForm();break;
     case 'topic':if(!request){studioTopic=b.dataset.topic;$('#topic').value=studioTopic;$('#topic').focus();}break;
-    case 'answer':{
-      if(game?.phase!=='ask')return;
-      const g=game;g.answers[g.turn]=Number(i);
-      if(Number(i)===g.questions[g.round].correct)g.scores[g.turn]+=100;
-      if(g.turn<g.names.length-1){g.turn++;g.phase='pass';}else g.phase='feedback';
-      renderGame();break;
-    }
-    case 'ready':if(game?.phase==='pass'){game.phase='ask';renderGame();}break;
+    case 'answer':answerTurn(Number(i));break;
+    case 'ready':if(game?.phase==='pass')beginTurn();break;
     case 'next':
       if(game?.phase!=='feedback')return;
       if(game.round+1===game.questions.length)finish();
-      else{game.round++;game.turn=0;game.answers=[];game.phase='ask';renderGame();}break;
+      else{game.round++;game.turn=0;game.answers=[];beginTurn();}break;
   }
 });
 document.addEventListener('submit',async e=>{

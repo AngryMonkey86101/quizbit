@@ -6,6 +6,33 @@ import {quizzes} from '../public/data.js';
 const makeRoom=()=>new Room(quizzes[0],'192.168.1.25',4173);
 const anna='a'.repeat(48), lev='b'.repeat(48);
 
+test('Общий срок ответа переживает переподключение, просроченный ответ не меняет счёт',t=>{
+  let now=100000;
+  t.mock.method(Date,'now',()=>now);
+  const room=new Room(quizzes[0],'192.168.1.25',4173,15);
+  room.join(anna,'Аня');room.join(lev,'Лев');room.act(room.host,'start',{});
+  const deadline=room.state(anna).deadline;
+  assert.equal(deadline,now+15000);
+  now=deadline-1;
+  assert.equal(room.state(lev).deadline,deadline);
+  room.act(anna,'answer',{round:0,choice:room.questions[0].correct});
+  now=deadline;
+  assert.throws(()=>room.act(lev,'answer',{round:0,choice:room.questions[0].correct}),{status:409});
+  assert.equal(room.state(lev).phase,'review');
+  assert.equal(room.state(anna).deadline,null);
+  assert.deepEqual(room.state(room.host).players.map(p=>p.score),[100,0]);
+  room.act(room.host,'next',{round:0});
+  assert.equal(room.state(anna).deadline,now+15000);
+});
+
+test('Режим без лимита и проверка настроек таймера',()=>{
+  assert.throws(()=>new Room(quizzes[0],'192.168.1.25',4173,-1),{status:400});
+  const room=makeRoom();
+  room.join(anna,'Аня');room.act(room.host,'start',{});
+  assert.equal(room.state(anna).deadline,null);
+  assert.equal(room.state(anna).phase,'question');
+});
+
 test('Один вопрос для двух телефонов, ключ и счёт открываются после обоих ответов',()=>{
   const room=makeRoom();
   room.act(anna,'join',{name:'Аня'});

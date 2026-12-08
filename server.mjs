@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import {extractFacts,groundedQuestions} from './source-quiz.mjs';
 import {createRoomService} from './room-server.mjs';
 import {spawn} from 'node:child_process';
+import {speechRoute} from './speech.mjs';
 import {readSettings, quizMessages, validateQuestions, deepseekQuestions, difficultyGuide} from './generation.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'public');
@@ -98,6 +99,7 @@ const app = http.createServer(async(req,res)=>{
   const json = (code,value)=>{res.writeHead(code,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(value));};
   try {
     const url = new URL(req.url,'http://localhost');
+    if(url.pathname==='/api/speech' || url.pathname==='/api/voices')return await speechRoute(req,res,json);
     if(await roomService(req,res)) return;
     if (url.pathname==='/api/trends' && req.method==='GET') {
       try { json(200,await trends()); } catch { json(503,{error:'Сейчас подборка Википедии недоступна.'}); }

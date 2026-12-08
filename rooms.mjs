@@ -29,7 +29,10 @@ function shuffled(items) {
 const shortText = (value,max) => typeof value==='string' && value.trim().length>0 && value.length<=max;
 
 export class Room {
-  constructor(quiz,address,port) {
+  constructor(quiz,address,port,seconds=0) {
+    requireState([0,15,30,60].includes(seconds),400,'Выберите доступное время раунда.');
+    this.seconds=seconds;
+    this.deadline=null;
     requireState(shortText(quiz?.title,100) && Array.isArray(quiz.questions) && quiz.questions.length>0 && quiz.questions.length<=50,400,'Неверный формат квиза.');
     this.questions = shuffled(quiz.questions).map(q => {
       requireState(shortText(q?.text,600) && Array.isArray(q.options) && q.options.length===4 &&
@@ -50,9 +53,12 @@ export class Room {
     this.expires=Date.now()+6*60*60*1000;
   }
   state(token) {
+    this.checkTime();
     const host=token===this.host, me=this.players.get(token);
     const state={id:this.id,title:this.title,phase:this.phase,total:this.questions.length,round:this.round,host,me:me?.name??null};
     if (!host && !me) return state;
+    state.seconds=this.seconds;
+    state.deadline=this.deadline;
     state.players=[...this.players.values()].map(({name,score,answer})=>({name,score,answered:answer!==null}));
     if (host) state.link=this.link;
     if (this.phase==='question' || this.phase==='review') {
@@ -77,8 +83,17 @@ export class Room {
     const correct=this.questions[this.round].correct;
     for (const player of this.players.values()) if (player.answer===correct) player.score+=100;
     this.phase='review';
+    this.deadline=null;
+  }
+  beginQuestion(){
+    this.phase='question';
+    this.deadline=this.seconds?Date.now()+this.seconds*1000:null;
+  }
+  checkTime(){
+    if(this.phase==='question' && this.deadline!==null && Date.now()>=this.deadline)this.reveal();
   }
   act(token,action,body) {
+    this.checkTime();
     if (action==='join') return this.join(token,body.name);
     if (action==='answer') {
       const player=this.players.get(token);
@@ -94,7 +109,7 @@ export class Room {
     requireState(token===this.host,403,'Управление доступно ведущему.');
     if (action==='start') {
       requireState(this.phase==='lobby' && this.players.size>0,409,'Для старта нужен хотя бы один игрок.');
-      this.phase='question';
+      this.beginQuestion();
     } else if (action==='reveal') {
       requireState(this.phase==='question' && body.round===this.round,409,'Раунд уже закрыт.');
       this.reveal();
@@ -103,7 +118,7 @@ export class Room {
       if (this.round+1===this.questions.length) { this.phase='finished'; return; }
       this.round++;
       for (const p of this.players.values()) p.answer=null;
-      this.phase='question';
+      this.beginQuestion();
     } else throw new RoomError(404,'Действие не найдено.');
   }
 }

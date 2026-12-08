@@ -1,7 +1,7 @@
 import http from 'node:http';
 import {Room, RoomError, lanAddresses} from './rooms.mjs';
 
-const guestFiles=new Set(['/room.html','/room.js','/style.css','/icons.js','/vendor/qrcode.js']);
+const guestFiles=new Set(['/room.html','/room.js','/round-media.js','/style.css','/icons.js','/vendor/qrcode.js']);
 
 async function readBody(req) {
   if (!req.headers['content-type']?.startsWith('application/json')) throw new RoomError(415,'Требуется JSON.');
@@ -50,7 +50,7 @@ export function createRoomService(serveFile) {
   async function handle(req,res,guestAddress=null) {
     const path=(req.url||'').split('?')[0];
     if(path!=='/api/lan' && path!=='/api/rooms' && !path.startsWith('/api/rooms/')) return false;
-    const send=(status,value)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(value));};
+    const send=(status,value)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Quizbit-Time':String(Date.now())});res.end(JSON.stringify(value));};
     try {
       const port=req.socket.localPort;
       const allowedHosts=guestAddress?[guestAddress]:['localhost','127.0.0.1'];
@@ -62,9 +62,9 @@ export function createRoomService(serveFile) {
         const addresses=lanAddresses();
         if(path==='/api/lan' && req.method==='GET') send(200,{app:'quizbit',addresses});
         else if(path==='/api/rooms' && req.method==='POST') {
-          const {address,quiz}=await readBody(req);
+          const {address,quiz,seconds}=await readBody(req);
           if(!addresses.some(entry=>entry.address===address)) throw new RoomError(400,'Выберите сетевой интерфейс этого ПК.');
-          const room=new Room(quiz,address,port);
+          const room=new Room(quiz,address,port,seconds);
           await listen(address,port);
           rooms.set(room.id,room);
           send(201,{id:room.id,host:room.host});
